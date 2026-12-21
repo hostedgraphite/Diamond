@@ -4,9 +4,9 @@
 Collects all number values from the db.serverStatus() command, other
 values are ignored.
 
-**Note:** this collector expects pymongo 2.4 and onward. See the pymongo
+**Note:** this collector requires pymongo 4.0 or later. See the pymongo
 changelog for more details:
-http://api.mongodb.org/python/current/changelog.html#changes-in-version-2-4
+https://pymongo.readthedocs.io/en/stable/changelog.html
 
 #### Dependencies
 
@@ -161,75 +161,78 @@ class MongoDBCollector(diamond.collector.Collector):
             else:
                 base_prefix = [alias]
 
+            client_kwargs = {
+                'socketTimeoutMS': self.config['network_timeout'],
+                'directConnection': True,
+            }
+            if ReadPreference is not None:
+                client_kwargs['read_preference'] = ReadPreference.SECONDARY
+            if user:
+                client_kwargs.update(username=user, password=passwd, authSource='admin')
+
             try:
                 # Ensure that the SSL option is a boolean.
                 if type(self.config['ssl']) is str:
                     self.config['ssl'] = str_to_bool(self.config['ssl'])
 
-                if ReadPreference is None:
-                    conn = pymongo.MongoClient(
-                        host,
-                        socketTimeoutMS=self.config['network_timeout'],
-                        ssl=self.config['ssl'],
-                    )
-                else:
-                    conn = pymongo.MongoClient(
-                        host,
-                        socketTimeoutMS=self.config['network_timeout'],
-                        ssl=self.config['ssl'],
-                        read_preference=ReadPreference.SECONDARY,
-                    )
+                conn = pymongo.MongoClient(host, ssl=self.config['ssl'], **client_kwargs)
             except Exception as e:
                 self.log.error('Couldnt connect to mongodb: %s', e)
                 continue
 
-            # try auth
-            if user:
-                try:
-                    conn.admin.authenticate(user, passwd)
-                except Exception as e:
-                    self.log.error(
-                        'User auth given, but could not autheticate' +
-                        ' with host: %s, err: %s' % (host, e))
-                    return {}
+            try:
+                if user:
+                    try:
+                        conn.admin.command('ping')
+                    except Exception as e:
+                        self.log.error(
+                            'User auth given, but could not autheticate' +
+                            ' with host: %s, err: %s' % (host, e))
+                        return {}
 
-            data = conn.db.command('serverStatus')
-            self._publish_transformed(data, base_prefix)
-            if str_to_bool(self.config['simple']):
-                data = self._extract_simple_data(data)
-            if str_to_bool(self.config['replica']):
-                try:
-                    replset_data = conn.admin.command('replSetGetStatus')
-                    self._publish_replset(replset_data, base_prefix)
-                except pymongo.errors.OperationFailure as e:
-                    self.log.error('error getting replica set status', e)
+                self._collect_host(conn, base_prefix)
+            finally:
+                conn.close()
 
-            self._publish_dict_with_prefix(data, base_prefix)
-            db_name_filter = re.compile(self.config['databases'])
-            ignored_collections = re.compile(self.config['ignore_collections'])
-            sample_threshold = self.MAX_CRC32 * self.config[
-                'collection_sample_rate']
-            for db_name in conn.database_names():
-                if not db_name_filter.search(db_name):
+    def _collect_host(self, conn, base_prefix):
+        """Collect and publish the stats of one connected host"""
+        data = conn.db.command('serverStatus')
+        self._publish_transformed(data, base_prefix)
+        if str_to_bool(self.config['simple']):
+            data = self._extract_simple_data(data)
+        if str_to_bool(self.config['replica']):
+            try:
+                replset_data = conn.admin.command('replSetGetStatus')
+                self._publish_replset(replset_data, base_prefix)
+            except pymongo.errors.OperationFailure as e:
+                self.log.error('error getting replica set status', e)
+
+        self._publish_dict_with_prefix(data, base_prefix)
+        db_name_filter = re.compile(self.config['databases'])
+        ignored_collections = re.compile(self.config['ignore_collections'])
+        sample_threshold = self.MAX_CRC32 * self.config[
+            'collection_sample_rate']
+        for db_name in conn.list_database_names():
+            if not db_name_filter.search(db_name):
+                continue
+            db_stats = conn[db_name].command('dbStats')
+            db_prefix = base_prefix + ['databases', db_name]
+            self._publish_dict_with_prefix(db_stats, db_prefix)
+            for collection_name in conn[db_name].list_collection_names():
+                if ignored_collections.search(collection_name):
                     continue
-                db_stats = conn[db_name].command('dbStats')
-                db_prefix = base_prefix + ['databases', db_name]
-                self._publish_dict_with_prefix(db_stats, db_prefix)
-                for collection_name in conn[db_name].collection_names():
-                    if ignored_collections.search(collection_name):
-                        continue
-                    if (self.config['collection_sample_rate'] < 1 and (
-                            zlib.crc32(collection_name) & 0xffffffff
-                    ) > sample_threshold):
-                        continue
+                if (self.config['collection_sample_rate'] < 1 and (
+                        zlib.crc32(collection_name) & 0xffffffff
+                ) > sample_threshold):
+                    continue
 
-                    collection_stats = conn[db_name].command('collstats',
-                                                             collection_name)
-                    if str_to_bool(self.config['translate_collections']):
-                        collection_name = collection_name.replace('.', '_')
-                    collection_prefix = db_prefix + [collection_name]
-                    self._publish_dict_with_prefix(collection_stats,
-                                                   collection_prefix)
+                collection_stats = conn[db_name].command('collstats',
+                                                         collection_name)
+                if str_to_bool(self.config['translate_collections']):
+                    collection_name = collection_name.replace('.', '_')
+                collection_prefix = db_prefix + [collection_name]
+                self._publish_dict_with_prefix(collection_stats,
+                                               collection_prefix)
 
     def _publish_replset(self, data, base_prefix):
         """ Given a response to replSetGetStatus, publishes all numeric values

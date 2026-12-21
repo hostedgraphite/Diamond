@@ -124,15 +124,14 @@ class TestMongoDBCollector(CollectorTestCase):
         data = {'more_keys': long(1), 'key': 2, 'string': 'str'}
         self._annotate_connection(connector_mock, data)
 
-        self.connection['db1'].collection_names.return_value = ['collection1',
-                                                                'tmp.mr.tmp1']
+        self.connection['db1'].list_collection_names.return_value = ['collection1', 'tmp.mr.tmp1']
         self.connection['db1'].command.return_value = {'key': 2,
                                                        'string': 'str'}
 
         self.collector.collect()
 
         self.connection.db.command.assert_called_once_with('serverStatus')
-        self.connection['db1'].collection_names.assert_called_once_with()
+        self.connection['db1'].list_collection_names.assert_called_once_with()
         self.connection['db1'].command.assert_any_call('dbStats')
         self.connection['db1'].command.assert_any_call('collstats',
                                                        'collection1')
@@ -159,7 +158,7 @@ class TestMongoDBCollector(CollectorTestCase):
     def _annotate_connection(self, connector_mock, data):
         connector_mock.return_value = self.connection
         self.connection.db.command.return_value = data
-        self.connection.database_names.return_value = ['db1', 'baddb']
+        self.connection.list_database_names.return_value = ['db1', 'baddb']
 
     @run_only_if_pymongo_is_available
     @patch('pymongo.MongoClient')
@@ -296,15 +295,14 @@ class TestMongoMultiHostDBCollector(CollectorTestCase):
         data = {'more_keys': long(1), 'key': 2, 'string': 'str'}
         self._annotate_connection(connector_mock, data)
 
-        self.connection['db1'].collection_names.return_value = ['collection1',
-                                                                'tmp.mr.tmp1']
+        self.connection['db1'].list_collection_names.return_value = ['collection1', 'tmp.mr.tmp1']
         self.connection['db1'].command.return_value = {'key': 2,
                                                        'string': 'str'}
 
         self.collector.collect()
 
         self.connection.db.command.assert_called_with('serverStatus')
-        self.connection['db1'].collection_names.assert_called_with()
+        self.connection['db1'].list_collection_names.assert_called_with()
         self.connection['db1'].command.assert_any_call('dbStats')
         self.connection['db1'].command.assert_any_call('collstats',
                                                        'collection1')
@@ -319,7 +317,7 @@ class TestMongoMultiHostDBCollector(CollectorTestCase):
     def _annotate_connection(self, connector_mock, data):
         connector_mock.return_value = self.connection
         self.connection.db.command.return_value = data
-        self.connection.database_names.return_value = ['db1', 'baddb']
+        self.connection.list_database_names.return_value = ['db1', 'baddb']
 
 
 class TestMongoDBCollectorWithReplica(CollectorTestCase):
@@ -353,7 +351,7 @@ class TestMongoDBCollectorWithReplica(CollectorTestCase):
     def _annotate_connection(self, connector_mock, data):
         connector_mock.return_value = self.connection
         self.connection.db.command.return_value = data
-        self.connection.database_names.return_value = ['db1', 'baddb']
+        self.connection.list_database_names.return_value = ['db1', 'baddb']
 
 
 ##########################################################################
